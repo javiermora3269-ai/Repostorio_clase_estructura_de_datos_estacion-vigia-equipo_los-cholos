@@ -1,17 +1,23 @@
 // =======================================
-// 		ESTACION VIGIA - FASE 3
+//   ESTACION VIGIA - SEMANA 15
 // =======================================
+
+
+// Permite imprimir "long long" con %llu en versiones antiguas de MinGW (Dev-C++)
+#define __USE_MINGW_ANSI_STDIO 1
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
 #include <stdbool.h>
+
 #define UMBRAL_ALERTA_TEMP 38.0f
+#define TOLERANCIA_BUSQUEDA 0.05f   // Margen de comparacion por ser tipo float
 #define MAX_CADENA 64
 
 
-// ESTRUCTURA PARA REGISTRO DE EVENTOS 
+// ESTRUCTURA PARA REGISTRO DE EVENTOS
 typedef struct NodoEvento {
     int idEvento;
     char tipoSensor[MAX_CADENA];
@@ -20,7 +26,7 @@ typedef struct NodoEvento {
     struct NodoEvento *siguiente;
 } NodoEvento;
 
-// ESTRUCTURA PARA COMANDOS DE ACTUADOR 
+// ESTRUCTURA PARA COMANDOS DE ACTUADOR
 typedef struct NodoComando {
     int idComando;
     char instruccion[MAX_CADENA];
@@ -33,7 +39,7 @@ typedef struct {
     int contador;
 } ColaComandos;
 
-// ESTRUCTURA PARA HISTORIAL DE DESHACER 
+// ESTRUCTURA PARA HISTORIAL DE DESHACER
 typedef struct NodoPila {
     int idComando;
     char accionInversa[MAX_CADENA];
@@ -47,19 +53,20 @@ typedef struct {
 
 // ESTRUCTURA GLOBAL DE LA ESTACION VIGIA
 typedef struct {
-    float *buferLecturas;     // Fase 1: Memoria Dinámica
-    int cantidadLecturas;     
-    int capacidadBufer;      
+    float *buferLecturas;     // Fase 1: Memoria Dinamica
+    int cantidadLecturas;
+    int capacidadBufer;
     NodoEvento *listaEventos; // Fase 2: Lista Enlazada
     ColaComandos colaActuador;// Fase 3: Cola FIFO
     PilaDeshacer pilaUndo;    // Fase 3: Pila LIFO
-    int contadorEventos;      
-    int contadorComandos;    
+    int contadorEventos;
+    int contadorComandos;
+    bool estaOrdenado;        // Fase 4: la busqueda binaria requiere orden
 } EstacionVigia;
 
 
 // ======================================
-// 	PROTOTIPOS DE FUNCIONES
+//   PROTOTIPOS DE FUNCIONES
 // ======================================
 
 // Auxiliares de interfaz y entrada limpia
@@ -68,7 +75,7 @@ void obtenerTimestamp(char *buffer, size_t tam);
 int leerEntero(const char *mensaje);
 float leerFloat(const char *mensaje);
 
-// Memoria Dinámica y Búfer (Fase 1)
+// Memoria Dinamica y Bufer (Fase 1)
 void inicializarEstacion(EstacionVigia *estacion, int capacidadInicial);
 void capturarLectura(EstacionVigia *estacion, float valor);
 void mostrarLecturasYEstadisticas(EstacionVigia *estacion);
@@ -94,32 +101,47 @@ void mostrarPila(PilaDeshacer *pila);
 void procesarSiguienteComando(EstacionVigia *estacion);
 void deshacerUltimoComando(EstacionVigia *estacion);
 
-// Menú e Integración
+// Recursion (Fase 4)
+unsigned long long factorial(int n);
+float sumarLecturasRecursivo(const float *arr, int n);          // suma(a, n)
+void mostrarEventosRecursivo(const NodoEvento *nodo, int indice);
+int contarEventosRecursivo(const NodoEvento *nodo);
+void ejecutarFactorial(void);
+
+// Ordenamiento y busquedas (Fase 4)
+int particion(float *arr, int bajo, int alto);
+void quickSort(float *arr, int bajo, int alto);
+void ordenarBufer(EstacionVigia *estacion);
+int busquedaBinaria(const float *arr, int n, float clave, float tolerancia);
+int busquedaBinariaRecursiva(const float *arr, int bajo, int alto, float clave, float tolerancia);
+void ejecutarBusquedaBinaria(EstacionVigia *estacion, bool recursiva);
+
+// Menu e Integracion
 void menuPrincipal(EstacionVigia *estacion);
 
 
 // ===========================
-// 		 MAIN
+//          MAIN
 // ===========================
 
 int main(void) {
     EstacionVigia estacion;
-    
-    // Inicialización del sistema con capacidad inicial de 5 lecturas
+
+    // Inicializacion del sistema con capacidad inicial de 5 lecturas
     inicializarEstacion(&estacion, 5);
-    
+
     // Inicio del bucle principal de control
     menuPrincipal(&estacion);
-    
-    // Liberación total de memoria dinámica antes de finalizar
+
+    // Liberacion total de memoria dinamica antes de finalizar
     liberarMemoriaEstacion(&estacion);
-    
+
     printf("\n[SISTEMA]: Memoria liberada correctamente. Estacion Vigia finalizada.\n");
     return 0;
 }
 
 // =======================================================
-// 	FUNCIONES AUXILIARES DE ENTRADA Y TIEMPO
+//   FUNCIONES AUXILIARES DE ENTRADA Y TIEMPO
 // =======================================================
 
 void limpiarBufferEntrada(void) {
@@ -138,7 +160,7 @@ int leerEntero(const char *mensaje) {
     printf("%s", mensaje);
     while (scanf("%d", &valor) != 1) {
         limpiarBufferEntrada();
-        printf("?? Entrada invalida. Ingrese un numero entero: ");
+        printf("[!] Entrada invalida. Ingrese un numero entero: ");
     }
     limpiarBufferEntrada();
     return valor;
@@ -149,7 +171,7 @@ float leerFloat(const char *mensaje) {
     printf("%s", mensaje);
     while (scanf("%f", &valor) != 1) {
         limpiarBufferEntrada();
-        printf("?? Entrada invalida. Ingrese un numero flotante: ");
+        printf("[!] Entrada invalida. Ingrese un numero flotante: ");
     }
     limpiarBufferEntrada();
     return valor;
@@ -157,46 +179,52 @@ float leerFloat(const char *mensaje) {
 
 
 // ===================================================
-// 	FASE 1: PUNTEROS Y GESTIÓN DE MEMORIA DINÁMICA
+//   FASE 1: PUNTEROS Y GESTION DE MEMORIA DINAMICA
 // ===================================================
 
 void inicializarEstacion(EstacionVigia *estacion, int capacidadInicial) {
     estacion->capacidadBufer = capacidadInicial;
     estacion->cantidadLecturas = 0;
-    
+
     // Reserva inicial de memoria con malloc
     estacion->buferLecturas = (float *)malloc(sizeof(float) * capacidadInicial);
     if (estacion->buferLecturas == NULL) {
         fprintf(stderr, "Error: No se pudo asignar memoria para el bufer.\n");
         exit(EXIT_FAILURE);
     }
-    
+
     estacion->listaEventos = NULL;
     inicializarCola(&estacion->colaActuador);
     inicializarPila(&estacion->pilaUndo);
     estacion->contadorEventos = 1;
     estacion->contadorComandos = 1;
+    estacion->estaOrdenado = false;
 }
 
 void capturarLectura(EstacionVigia *estacion, float valor) {
-    // Redimensionamiento del arreglo usando realloc si se alcanza el límite
+    int nuevaCapacidad;
+    float *temp;
+
+    // Redimensionamiento del arreglo usando realloc si se alcanza el limite
     if (estacion->cantidadLecturas >= estacion->capacidadBufer) {
-        estacion->capacidadBufer *= 2; // Estrategia de duplicación de capacidad
-        float *temp = (float *)realloc(estacion->buferLecturas, sizeof(float) * estacion->capacidadBufer);
+        nuevaCapacidad = estacion->capacidadBufer * 2; // Duplicacion de capacidad
+        temp = (float *)realloc(estacion->buferLecturas, sizeof(float) * nuevaCapacidad);
         if (temp == NULL) {
             printf("Error: Fallo la reasignacion de memoria para ampliar el bufer.\n");
             return;
         }
         estacion->buferLecturas = temp;
+        estacion->capacidadBufer = nuevaCapacidad;
         printf("[MEMORIA]: Bufer redimensionado dinamicamente a capacidad: %d\n", estacion->capacidadBufer);
     }
-    
+
     estacion->buferLecturas[estacion->cantidadLecturas] = valor;
     estacion->cantidadLecturas++;
-    
+    estacion->estaOrdenado = false; // Al agregar un dato, se rompe el orden
+
     printf("Lectura de sensor [%.2f C] capturada e insertada en el bufer.\n", valor);
-    
-    // Verificación automática de umbral de alerta (Fase 2)
+
+    // Verificacion automatica de umbral de alerta (Fase 2)
     if (valor > UMBRAL_ALERTA_TEMP) {
         printf("ALERTA DE SEGURIDAD! Lectura (%.2f C) excede el umbral (%.2f C).\n", valor, UMBRAL_ALERTA_TEMP);
         registrarEvento(estacion, "Temperatura Alta", valor);
@@ -204,81 +232,89 @@ void capturarLectura(EstacionVigia *estacion, float valor) {
 }
 
 void mostrarLecturasYEstadisticas(EstacionVigia *estacion) {
+    int i;
+    float max, min, sumaTotal, promedio;
+
     if (estacion->cantidadLecturas == 0) {
         printf("\nEl bufer dinamico esta vacio. No hay lecturas para mostrar.\n");
         return;
     }
-    
+
     printf("\n--------------------------------------------------\n");
-    printf("BUFER DINAMICO DE LECTURAS (%d / %d reservados)\n", 
+    printf("BUFER DINAMICO DE LECTURAS (%d / %d reservados)\n",
            estacion->cantidadLecturas, estacion->capacidadBufer);
     printf("--------------------------------------------------\n");
-    
-    float max = estacion->buferLecturas[0];
-    float min = estacion->buferLecturas[0];
-    float sumaTotal = 0.0f;
-    
-    for (int i = 0; i < estacion->cantidadLecturas; i++) {
+
+    max = estacion->buferLecturas[0];
+    min = estacion->buferLecturas[0];
+
+    for (i = 0; i < estacion->cantidadLecturas; i++) {
         printf("  Posicion [%d]: %.2f C\n", i, estacion->buferLecturas[i]);
         if (estacion->buferLecturas[i] > max) max = estacion->buferLecturas[i];
         if (estacion->buferLecturas[i] < min) min = estacion->buferLecturas[i];
-        sumaTotal += estacion->buferLecturas[i];
     }
-    
-    float promedio = sumaTotal / estacion->cantidadLecturas;
-    
+
+    // Fase 4: la suma acumulada se calcula de forma recursiva
+    sumaTotal = sumarLecturasRecursivo(estacion->buferLecturas, estacion->cantidadLecturas);
+    promedio = sumaTotal / estacion->cantidadLecturas;
+
     printf("--------------------------------------------------\n");
     printf("  - Minimo:    %.2f C\n", min);
     printf("  - Maximo:    %.2f C\n", max);
+    printf("  - Suma:      %.2f C (recursiva)\n", sumaTotal);
     printf("  - Promedio:  %.2f C\n", promedio);
     printf("--------------------------------------------------\n");
 }
 
 
 // ============================================================================
-// 	FASE 2: LISTA SIMPLEMENTE ENLAZADA (REGISTRO DE EVENTOS/ALERTAS)
-// ============================================================================ 
+//   FASE 2: LISTA SIMPLEMENTE ENLAZADA (REGISTRO DE EVENTOS/ALERTAS)
+// ============================================================================
 
 void registrarEvento(EstacionVigia *estacion, const char *tipoSensor, float valor) {
-    // Creación de un nuevo nodo mediante malloc
+    NodoEvento *actual;
+
+    // Creacion de un nuevo nodo mediante malloc
     NodoEvento *nuevo = (NodoEvento *)malloc(sizeof(NodoEvento));
     if (nuevo == NULL) {
         printf("Error al asignar memoria para el nodo del evento.\n");
         return;
     }
-    
+
     nuevo->idEvento = estacion->contadorEventos++;
     strncpy(nuevo->tipoSensor, tipoSensor, MAX_CADENA - 1);
     nuevo->tipoSensor[MAX_CADENA - 1] = '\0';
     nuevo->valorLectura = valor;
     obtenerTimestamp(nuevo->timestamp, sizeof(nuevo->timestamp));
     nuevo->siguiente = NULL;
-    
-    // Inserción al final de la lista enlazada
+
+    // Insercion al final de la lista enlazada
     if (estacion->listaEventos == NULL) {
         estacion->listaEventos = nuevo;
     } else {
-        NodoEvento *actual = estacion->listaEventos;
+        actual = estacion->listaEventos;
         while (actual->siguiente != NULL) {
             actual = actual->siguiente;
         }
         actual->siguiente = nuevo;
     }
-    
+
     printf("Evento %d registrado exitosamente en la lista enlazada.\n", nuevo->idEvento);
 }
 
 void mostrarEventos(NodoEvento *cabeza) {
+    NodoEvento *actual;
+
     if (cabeza == NULL) {
         printf("\nEl registro de eventos/alertas esta totalmente vacio.\n");
         return;
     }
-    
+
     printf("\n--------------------------------------------------\n");
     printf("REGISTRO DE EVENTOS Y ALERTAS \n");
     printf("-----------------------------------------------------\n");
-    
-    NodoEvento *actual = cabeza;
+
+    actual = cabeza;
     while (actual != NULL) {
         printf(" ID: %-3d | Sensor: %-18s | Valor: %6.2f | Fecha: %s\n",
                actual->idEvento, actual->tipoSensor, actual->valorLectura, actual->timestamp);
@@ -288,15 +324,17 @@ void mostrarEventos(NodoEvento *cabeza) {
 }
 
 void buscarEventoPorTipo(NodoEvento *cabeza, const char *tipoSensor) {
+    NodoEvento *actual;
+    bool encontrado = false;
+
     if (cabeza == NULL) {
         printf("Lista vacia. No se puede realizar la busqueda.\n");
         return;
     }
-    
+
     printf("\nBuscando eventos del tipo: '%s'...\n", tipoSensor);
-    NodoEvento *actual = cabeza;
-    bool encontrado = false;
-    
+    actual = cabeza;
+
     while (actual != NULL) {
         if (strstr(actual->tipoSensor, tipoSensor) != NULL) {
             printf("  -> Encontrado ID: %d | Valor: %.2f | Fecha: %s\n",
@@ -305,49 +343,51 @@ void buscarEventoPorTipo(NodoEvento *cabeza, const char *tipoSensor) {
         }
         actual = actual->siguiente;
     }
-    
+
     if (!encontrado) {
         printf("No se encontraron coincidencias para '%s'.\n", tipoSensor);
     }
 }
 
 void eliminarEventoPorId(EstacionVigia *estacion, int id) {
+    NodoEvento *actual;
+    NodoEvento *anterior = NULL;
+
     if (estacion->listaEventos == NULL) {
         printf("No hay eventos registrados para eliminar.\n");
         return;
     }
-    
-    NodoEvento *actual = estacion->listaEventos;
-    NodoEvento *anterior = NULL;
-    
+
+    actual = estacion->listaEventos;
+
     while (actual != NULL && actual->idEvento != id) {
         anterior = actual;
         actual = actual->siguiente;
     }
-    
+
     if (actual == NULL) {
         printf("No se encontro ningun evento con ID %d.\n", id);
         return;
     }
-    
+
     // Reenlazamiento de punteros
     if (anterior == NULL) {
         estacion->listaEventos = actual->siguiente;
     } else {
         anterior->siguiente = actual->siguiente;
     }
-    
-    // Liberación del nodo de memoria dinámica
+
+    // Liberacion del nodo de memoria dinamica
     free(actual);
     printf("Evento ID %d eliminado y memoria liberada correctamente.\n", id);
 }
 
 
 // ==================================================================
-//	FASE 3: PILAS Y COLAS (GESTIÓN DE ACTUADORES Y DESHACER)
+//   FASE 3: PILAS Y COLAS (GESTION DE ACTUADORES Y DESHACER)
 // ==================================================================
 
-// COLA FIFO 
+// COLA FIFO
 void inicializarCola(ColaComandos *cola) {
     cola->frente = NULL;
     cola->final = NULL;
@@ -360,12 +400,12 @@ void encolarComando(EstacionVigia *estacion, const char *instruccion) {
         printf("Error de memoria al encolar comando.\n");
         return;
     }
-    
+
     nuevo->idComando = estacion->contadorComandos++;
     strncpy(nuevo->instruccion, instruccion, MAX_CADENA - 1);
     nuevo->instruccion[MAX_CADENA - 1] = '\0';
     nuevo->siguiente = NULL;
-    
+
     if (estacion->colaActuador.final == NULL) {
         estacion->colaActuador.frente = nuevo;
         estacion->colaActuador.final = nuevo;
@@ -374,35 +414,39 @@ void encolarComando(EstacionVigia *estacion, const char *instruccion) {
         estacion->colaActuador.final = nuevo;
     }
     estacion->colaActuador.contador++;
-    
+
     printf("Comando #%d ('%s') anadido a la Cola de Actuadores.\n", nuevo->idComando, nuevo->instruccion);
 }
 
 bool desencolarComando(ColaComandos *cola, NodoComando *salida) {
+    NodoComando *temp;
+
     if (cola->frente == NULL) return false;
-    
-    NodoComando *temp = cola->frente;
+
+    temp = cola->frente;
     *salida = *temp; // Copiar datos de salida
-    
+
     cola->frente = cola->frente->siguiente;
     if (cola->frente == NULL) {
         cola->final = NULL;
     }
-    
+
     free(temp);
     cola->contador--;
     return true;
 }
 
 void mostrarCola(ColaComandos *cola) {
+    NodoComando *actual;
+    int pos = 1;
+
     if (cola->frente == NULL) {
         printf("\nCola de actuadores: Vacia.\n");
         return;
     }
-    
+
     printf("\nCOLA DE COMANDOS PENDIENTES (Total: %d)\n", cola->contador);
-    NodoComando *actual = cola->frente;
-    int pos = 1;
+    actual = cola->frente;
     while (actual != NULL) {
         printf("  %d. [ID: %d] Instruccion: %s\n", pos++, actual->idComando, actual->instruccion);
         actual = actual->siguiente;
@@ -421,22 +465,24 @@ void pushPila(PilaDeshacer *pila, int idComando, const char *accionInversa) {
         printf("Error de memoria al apilar accion de deshacer.\n");
         return;
     }
-    
+
     nuevo->idComando = idComando;
     strncpy(nuevo->accionInversa, accionInversa, MAX_CADENA - 1);
     nuevo->accionInversa[MAX_CADENA - 1] = '\0';
-    
+
     nuevo->siguiente = pila->tope;
     pila->tope = nuevo;
     pila->contador++;
 }
 
 bool popPila(PilaDeshacer *pila, NodoPila *salida) {
+    NodoPila *temp;
+
     if (pila->tope == NULL) return false;
-    
-    NodoPila *temp = pila->tope;
+
+    temp = pila->tope;
     *salida = *temp;
-    
+
     pila->tope = pila->tope->siguiente;
     free(temp);
     pila->contador--;
@@ -444,31 +490,34 @@ bool popPila(PilaDeshacer *pila, NodoPila *salida) {
 }
 
 void mostrarPila(PilaDeshacer *pila) {
+    NodoPila *actual;
+
     if (pila->tope == NULL) {
         printf("Historial de Deshacer: Vacio.\n");
         return;
     }
-    
+
     printf("\nHISTORIAL PARA DESHACER (Total: %d)\n", pila->contador);
-    NodoPila *actual = pila->tope;
+    actual = pila->tope;
     while (actual != NULL) {
         printf("  [Tope -> ID: %d] Accion de reversion: %s\n", actual->idComando, actual->accionInversa);
         actual = actual->siguiente;
     }
 }
 
-// LÓGICA DE CONTROL DE ACTUADORES 
+// LOGICA DE CONTROL DE ACTUADORES
 void procesarSiguienteComando(EstacionVigia *estacion) {
     NodoComando cmd;
+    char accionInversa[MAX_CADENA];
+
     if (!desencolarComando(&estacion->colaActuador, &cmd)) {
         printf("\nNo hay comandos pendientes en la cola para ejecutar.\n");
         return;
     }
-    
+
     printf("\nEjecutando comando %d: '%s'...\n", cmd.idComando, cmd.instruccion);
-    
-    // Determinar la acción inversa para guardar en la pila de Deshacer
-    char accionInversa[MAX_CADENA];
+
+    // Determinar la accion inversa para guardar en la pila de Deshacer
     if (strstr(cmd.instruccion, "Encender") != NULL) {
         snprintf(accionInversa, sizeof(accionInversa), "Apagar componente del Cmd %d", cmd.idComando);
     } else if (strstr(cmd.instruccion, "Abrir") != NULL) {
@@ -476,7 +525,7 @@ void procesarSiguienteComando(EstacionVigia *estacion) {
     } else {
         snprintf(accionInversa, sizeof(accionInversa), "Revertir estado de Cmd %d", cmd.idComando);
     }
-    
+
     // Guardar en la pila LIFO
     pushPila(&estacion->pilaUndo, cmd.idComando, accionInversa);
     printf("Comando ejecutado y registrado en la Pila de Deshacer.\n");
@@ -484,66 +533,243 @@ void procesarSiguienteComando(EstacionVigia *estacion) {
 
 void deshacerUltimoComando(EstacionVigia *estacion) {
     NodoPila undo;
+
     if (!popPila(&estacion->pilaUndo, &undo)) {
         printf("\nNo hay comandos ejecutados para deshacer.\n");
         return;
     }
-    
+
     printf("\nDESHACIENDO ULTIMA ACCION [Cmd ID %d]: Executing '%s'\n", undo.idComando, undo.accionInversa);
     printf("Accion deshecha con exito.\n");
 }
 
 
+// ==================================================================
+//   FASE 4: RECURSION
+// ==================================================================
+
+// Factorial recursivo: factorial(4) = 4*3*2*1 = 24
+unsigned long long factorial(int n) {
+    if (n <= 1) return 1;            // Caso base
+    return n * factorial(n - 1);     // Caso recursivo
+}
+
+// suma(a, n): suma recursiva de los primeros n elementos de un arreglo
+float sumarLecturasRecursivo(const float *arr, int n) {
+    if (n <= 0) return 0.0f;                                 // Caso base: arreglo vacio
+    return arr[n - 1] + sumarLecturasRecursivo(arr, n - 1);  // Caso recursivo
+}
+
+// Recorrido e impresion recursiva de la lista enlazada de eventos
+void mostrarEventosRecursivo(const NodoEvento *nodo, int indice) {
+    if (nodo == NULL) return;        // Caso base: fin de la lista
+
+    printf("  [%d] Evento %d -> Sensor: %s | Valor: %.2f | Fecha: %s\n",
+           indice, nodo->idEvento, nodo->tipoSensor, nodo->valorLectura, nodo->timestamp);
+
+    mostrarEventosRecursivo(nodo->siguiente, indice + 1);    // Caso recursivo
+}
+
+// Conteo recursivo de nodos en la lista de eventos
+int contarEventosRecursivo(const NodoEvento *nodo) {
+    if (nodo == NULL) return 0;                      // Caso base
+    return 1 + contarEventosRecursivo(nodo->siguiente);
+}
+
+void ejecutarFactorial(void) {
+    int n = leerEntero("Ingrese un entero entre 0 y 20 para calcular su factorial: ");
+
+    // Limite de 20 para que el resultado quepa en unsigned long long
+    if (n < 0 || n > 20) {
+        printf("[!] Valor fuera de rango (0 - 20).\n");
+        return;
+    }
+    printf("factorial(%d) = %llu\n", n, factorial(n));
+}
+
+
+// ==================================================================
+//   FASE 4: ORDENAMIENTO Y BUSQUEDA BINARIA
+// ==================================================================
+
+// Particion para QuickSort
+int particion(float *arr, int bajo, int alto) {
+    float pivote = arr[alto];
+    float temp;
+    int i = bajo - 1;
+    int j;
+
+    for (j = bajo; j <= alto - 1; j++) {
+        if (arr[j] < pivote) {
+            i++;
+            temp = arr[i];
+            arr[i] = arr[j];
+            arr[j] = temp;
+        }
+    }
+    temp = arr[i + 1];
+    arr[i + 1] = arr[alto];
+    arr[alto] = temp;
+    return i + 1;
+}
+
+// QuickSort (recursivo, O(n log n)): deja el arreglo listo para la busqueda binaria
+void quickSort(float *arr, int bajo, int alto) {
+    int pi;
+
+    if (bajo < alto) {
+        pi = particion(arr, bajo, alto);
+        quickSort(arr, bajo, pi - 1);
+        quickSort(arr, pi + 1, alto);
+    }
+}
+
+void ordenarBufer(EstacionVigia *estacion) {
+    if (estacion->cantidadLecturas == 0) {
+        printf("El bufer esta vacio. Nada que ordenar.\n");
+        return;
+    }
+
+    quickSort(estacion->buferLecturas, 0, estacion->cantidadLecturas - 1);
+    estacion->estaOrdenado = true;
+    printf("Bufer de lecturas ordenado exitosamente.\n");
+}
+
+// Busqueda binaria iterativa (con while), O(log n)
+int busquedaBinaria(const float *arr, int n, float clave, float tolerancia) {
+    int bajo = 0;
+    int alto = n - 1;
+    int medio;
+
+    while (bajo <= alto) {
+        medio = bajo + (alto - bajo) / 2;
+
+        // Comparacion con margen de tolerancia por ser tipo float
+        if (arr[medio] >= (clave - tolerancia) && arr[medio] <= (clave + tolerancia)) {
+            return medio;       // Indice del elemento encontrado
+        }
+
+        if (arr[medio] < clave) {
+            bajo = medio + 1;   // Mitad derecha
+        } else {
+            alto = medio - 1;   // Mitad izquierda
+        }
+    }
+
+    return -1;   // No esta
+}
+
+// RETO: busqueda binaria recursiva (sin while)
+int busquedaBinariaRecursiva(const float *arr, int bajo, int alto, float clave, float tolerancia) {
+    int medio;
+
+    // Caso base 1: rango vacio, no esta
+    if (bajo > alto) return -1;
+
+    medio = bajo + (alto - bajo) / 2;
+
+    // Caso base 2: elemento encontrado (con tolerancia)
+    if (arr[medio] >= (clave - tolerancia) && arr[medio] <= (clave + tolerancia)) {
+        return medio;
+    }
+
+    // Caso recursivo: se descarta una mitad del arreglo
+    if (arr[medio] < clave) {
+        return busquedaBinariaRecursiva(arr, medio + 1, alto, clave, tolerancia);
+    }
+    return busquedaBinariaRecursiva(arr, bajo, medio - 1, clave, tolerancia);
+}
+
+void ejecutarBusquedaBinaria(EstacionVigia *estacion, bool recursiva) {
+    float clave;
+    int pos;
+
+    if (estacion->cantidadLecturas == 0) {
+        printf("El bufer esta vacio. Imposible buscar.\n");
+        return;
+    }
+
+    if (!estacion->estaOrdenado) {
+        printf("ATENCION: el bufer debe estar ordenado para la busqueda binaria. Ordenando...\n");
+        ordenarBufer(estacion);
+    }
+
+    clave = leerFloat("Ingrese el valor numerico a buscar en las lecturas: ");
+
+    if (recursiva) {
+        pos = busquedaBinariaRecursiva(estacion->buferLecturas, 0, estacion->cantidadLecturas - 1,
+                                       clave, TOLERANCIA_BUSQUEDA);
+    } else {
+        pos = busquedaBinaria(estacion->buferLecturas, estacion->cantidadLecturas,
+                              clave, TOLERANCIA_BUSQUEDA);
+    }
+
+    if (pos != -1) {
+        printf("EXITO. Lectura de %.2f C encontrada en la Posicion [%d] del bufer.\n",
+               estacion->buferLecturas[pos], pos);
+    } else {
+        printf("El valor %.2f C no se encuentra en el registro de lecturas.\n", clave);
+    }
+}
+
+
 // ================================================
-// 	LIBERACIÓN DE MEMORIA COMPLETA
+//   LIBERACION DE MEMORIA COMPLETA
 // ================================================
 
 void liberarMemoriaEstacion(EstacionVigia *estacion) {
-    // 1. Liberar búfer dinámico de arreglo
+    NodoEvento *actualEvento;
+    NodoEvento *tempEvento;
+    NodoComando cmdSalida;
+    NodoPila pilaSalida;
+
+    // 1. Liberar bufer dinamico de arreglo
     if (estacion->buferLecturas != NULL) {
         free(estacion->buferLecturas);
         estacion->buferLecturas = NULL;
     }
-    
+
     // 2. Liberar nodos de la Lista Enlazada de Eventos
-    NodoEvento *actualEvento = estacion->listaEventos;
+    actualEvento = estacion->listaEventos;
     while (actualEvento != NULL) {
-        NodoEvento *temp = actualEvento;
+        tempEvento = actualEvento;
         actualEvento = actualEvento->siguiente;
-        free(temp);
+        free(tempEvento);
     }
     estacion->listaEventos = NULL;
-    
+
     // 3. Liberar nodos de la Cola de Comandos
-    NodoComando cmdSalida;
     while (desencolarComando(&estacion->colaActuador, &cmdSalida));
-    
+
     // 4. Liberar nodos de la Pila de Deshacer
-    NodoPila pilaSalida;
     while (popPila(&estacion->pilaUndo, &pilaSalida));
 }
 
 
 // ====================================================
-// 	MENÚ PRINCIPAL INTEGRADO (FASES 1-3)
+//   MENU PRINCIPAL INTEGRADO (FASES 1-4)
 // ====================================================
 
 void menuPrincipal(EstacionVigia *estacion) {
     int opcion;
-    
+
     do {
         printf("\n===== ESTACION VIGIA =====\n");
-        printf("1. Capturar lecturas (buffer dinamico)\n");
-        printf("2. Ver lecturas y estadisticas\n");
-        printf("3. Ver registro de eventos/alertas\n");
-        printf("4. Enviar comando al actuador (cola)\n");
-        printf("5. Ejecutar comandos pendientes\n");
-        printf("6. Deshacer ultimo comando (pila)\n");
-        printf("0. Salir (libera toda la memoria)\n");
+        printf(" 1. Capturar lecturas (buffer dinamico)\n");
+        printf(" 2. Ver lecturas y estadisticas (suma recursiva)\n");
+        printf(" 3. Gestion de eventos/alertas\n");
+        printf(" 4. Enviar comando al actuador (cola)\n");
+        printf(" 5. Ejecutar comandos pendientes\n");
+        printf(" 6. Deshacer ultimo comando (pila)\n");
+        printf(" 7. Calcular factorial (recursivo)\n");
+        printf(" 8. Ordenar lecturas (QuickSort)\n");
+        printf(" 9. Busqueda binaria (iterativa)\n");
+        printf("10. Busqueda binaria (recursiva)\n");
+        printf(" 0. Salir (libera toda la memoria)\n");
         printf("==========================\n");
-        
+
         opcion = leerEntero("Opcion: ");
-        
+
         switch (opcion) {
             case 1: {
                 float lectura = leerFloat("Ingrese el valor de la lectura de temperatura: ");
@@ -559,19 +785,26 @@ void menuPrincipal(EstacionVigia *estacion) {
                 printf(" 1. Ver todos los eventos registrados\n");
                 printf(" 2. Buscar evento por tipo de sensor\n");
                 printf(" 3. Eliminar evento por ID\n");
+                printf(" 4. Ver eventos con recorrido recursivo\n");
                 subOp = leerEntero("Seleccione una opcion: ");
-                
+
                 if (subOp == 1) {
                     mostrarEventos(estacion->listaEventos);
                 } else if (subOp == 2) {
                     char tipo[MAX_CADENA];
                     printf("Ingrese el tipo de sensor a buscar: ");
                     fgets(tipo, sizeof(tipo), stdin);
-                    tipo[strcspn(tipo, "\n")] = 0; 
+                    tipo[strcspn(tipo, "\n")] = 0;
                     buscarEventoPorTipo(estacion->listaEventos, tipo);
                 } else if (subOp == 3) {
                     int id = leerEntero("Ingrese ID del evento a eliminar: ");
                     eliminarEventoPorId(estacion, id);
+                } else if (subOp == 4) {
+                    int total = contarEventosRecursivo(estacion->listaEventos);
+                    printf("\nEventos en la lista: %d (conteo y recorrido recursivos)\n", total);
+                    if (total > 0) {
+                        mostrarEventosRecursivo(estacion->listaEventos, 1);
+                    }
                 }
                 break;
             }
@@ -588,6 +821,19 @@ void menuPrincipal(EstacionVigia *estacion) {
                 break;
             case 6:
                 deshacerUltimoComando(estacion);
+                break;
+            case 7:
+                ejecutarFactorial();
+                break;
+            case 8:
+                ordenarBufer(estacion);
+                mostrarLecturasYEstadisticas(estacion);
+                break;
+            case 9:
+                ejecutarBusquedaBinaria(estacion, false);
+                break;
+            case 10:
+                ejecutarBusquedaBinaria(estacion, true);
                 break;
             case 0:
                 printf("\nCerrando sesion en Estacion Vigia...\n");
