@@ -209,20 +209,60 @@ void free_whole_forward(forward_list **used_list)
     *used_list = NULL;
 }
 
-// Metodos para la fase 3 (pila y col)
+// Metodos para la fase 3 (pila y cola con punteros y listas enlazadas)
 void init_Queue(queue *q)
 {
+    if (q == NULL)
+        return;
     q->front = NULL;
     q->rear = NULL;
 }
 
 void init_Stack(stack *s)
 {
+    if (s == NULL)
+        return;
     s->top = NULL;
+}
+
+queue *create_Queue(void)
+{
+    queue *q = (queue *)malloc(sizeof(queue));
+    if (q == NULL)
+    {
+        printf("Error: No se pudo asignar memoria para la cola de comandos.\n");
+        return NULL;
+    }
+    init_Queue(q);
+    return q;
+}
+
+stack *create_Stack(void)
+{
+    stack *s = (stack *)malloc(sizeof(stack));
+    if (s == NULL)
+    {
+        printf("Error: No se pudo asignar memoria para la pila de deshacer.\n");
+        return NULL;
+    }
+    init_Stack(s);
+    return s;
+}
+
+int is_Queue_Empty(const queue *q)
+{
+    return (q == NULL || q->front == NULL);
+}
+
+int is_Stack_Empty(const stack *s)
+{
+    return (s == NULL || s->top == NULL);
 }
 
 void enqueue(queue *q, int ID, const char *action)
 {
+    if (q == NULL || action == NULL)
+        return;
     comandNode *newNode = (comandNode *)malloc(sizeof(comandNode));
     if (newNode == NULL)
     {
@@ -248,6 +288,8 @@ void enqueue(queue *q, int ID, const char *action)
 
 void push(stack *s, int ID, const char *action)
 {
+    if (s == NULL || action == NULL)
+        return;
     comandNode *newNode = (comandNode *)malloc(sizeof(comandNode));
     if (newNode == NULL)
     {
@@ -263,7 +305,7 @@ void push(stack *s, int ID, const char *action)
 
 void execute_command(queue *q, stack *s)
 {
-    if (q == NULL || s == NULL || q->front == NULL)
+    if (is_Queue_Empty(q) || s == NULL)
     {
         printf("No hay comandos pendientes para ejecutar.\n");
         return;
@@ -284,7 +326,7 @@ void execute_command(queue *q, stack *s)
 
 void undo_command(stack *s)
 {
-    if (s == NULL || s->top == NULL)
+    if (is_Stack_Empty(s))
     {
         printf("No hay comandos para deshacer.\n");
         return;
@@ -296,29 +338,33 @@ void undo_command(stack *s)
     printf("Comando deshecho exitosamente.\n");
 }
 
-void free_queue(queue *q)
+void free_queue(queue **q)
 {
-    if (q == NULL)
+    if (q == NULL || *q == NULL)
         return;
-    while (q->front != NULL)
+    while ((*q)->front != NULL)
     {
-        comandNode *temp = q->front;
-        q->front = q->front->next;
+        comandNode *temp = (*q)->front;
+        (*q)->front = (*q)->front->next;
         free(temp);
     }
-    q->rear = NULL;
+    (*q)->rear = NULL;
+    free(*q);
+    *q = NULL;
 }
 
-void free_stack(stack *s)
+void free_stack(stack **s)
 {
-    if (s == NULL)
+    if (s == NULL || *s == NULL)
         return;
-    while (s->top != NULL)
+    while ((*s)->top != NULL)
     {
-        comandNode *temp = s->top;
-        s->top = s->top->next;
+        comandNode *temp = (*s)->top;
+        (*s)->top = (*s)->top->next;
         free(temp);
     }
+    free(*s);
+    *s = NULL;
 }
 // Hasta aqui llegan los metodos de la fase 3 (pila y cola)
 
@@ -330,11 +376,15 @@ int main(void)
     forward_list *temperature_register = NULL;
     forward_list *registered_alerts = NULL;
 
-    // Inicializando la pila y la cola para la fase 3
-    queue command_queue;
-    stack undo_stack;
-    init_Queue(&command_queue);
-    init_Stack(&undo_stack);
+    // Inicializando la pila y la cola como punteros para la fase 3
+    queue *command_queue = create_Queue();
+    stack *undo_stack = create_Stack();
+    if (command_queue == NULL || undo_stack == NULL)
+    {
+        free_queue(&command_queue);
+        free_stack(&undo_stack);
+        return 1;
+    }
     int comand_ID_gen = 1;
     //
 
@@ -427,7 +477,7 @@ int main(void)
                 while ((c = getchar()) != '\n' && c != EOF);
 
                 // Llama a enqueue para agregar la orden a la cola
-                enqueue(&command_queue, comand_ID_gen++, action_input);
+                enqueue(command_queue, comand_ID_gen++, action_input);
                 printf("Comando guardado en la cola (ID: %d).\n\n", comand_ID_gen - 1);
             }
             else
@@ -440,16 +490,16 @@ int main(void)
         }
         case EJECUTAR_COMANDOS:
         {
-            if (command_queue.front == NULL)
+            if (is_Queue_Empty(command_queue))
             {
                 printf("No hay comandos pendientes para ejecutar.\n\n");
             }
             else
             {
                 printf("--- Ejecutando Comandos Pendientes ---\n");
-                while (command_queue.front != NULL)
+                while (!is_Queue_Empty(command_queue))
                 {
-                    execute_command(&command_queue, &undo_stack);
+                    execute_command(command_queue, undo_stack);
                 }
                 printf("--------------------------------------\n\n");
             }
@@ -457,7 +507,7 @@ int main(void)
         }
         case DESHACER_COMANDO:
         {
-            undo_command(&undo_stack);
+            undo_command(undo_stack);
             printf("\n");
             break;
         }
@@ -472,7 +522,7 @@ int main(void)
     free_whole_forward(&temperature_register);
     free_whole_forward(&registered_alerts);
     // Implementacion de liberacion de memoria para la
-    // fase 3 (pila y cola)
+    // fase 3 (pila y cola con punteros)
     free_queue(&command_queue);
     free_stack(&undo_stack);
 
